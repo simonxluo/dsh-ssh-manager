@@ -162,29 +162,33 @@ function connectionsFile() {
 	return join(home, 'integrations', 'dsh-ssh-manager', 'connections.json');
 }
 
-/** Load the connection map; absent or malformed storage starts empty. */
+// Only a missing file is an empty roster. Never echo a parse error containing credentials.
 function loadConnections() {
-	const file = connectionsFile();
+	let doc;
 	try {
-		const doc = JSON.parse(readFileSync(file, 'utf8'));
-		if (doc !== null && typeof doc === 'object' && doc.connections !== null && typeof doc.connections === 'object') {
-			return doc.connections;
-		}
-	} catch {
-		// Absent storage starts empty silently; a file that exists but cannot
-		// be read or parsed is data loss in progress and gets one stderr line
-		// (there is no logger in this scope).
-		if (existsSync(file)) process.stderr.write('dsh-ssh-manager: connections.json unreadable, starting empty\n');
+		doc = JSON.parse(readFileSync(connectionsFile(), 'utf8'));
+	} catch (error) {
+		if (error.code === 'ENOENT') return Object.create(null);
+		throw new Error('Cannot read connections.json. Check the file before editing connections.');
 	}
-	return {};
+	const connections = doc?.connections;
+	if (doc?.version !== 1 || !connections || typeof connections !== 'object' || Array.isArray(connections)) {
+		throw new Error('Expected connections.json version 1 with a connection map.');
+	}
+	for (const [alias, conn] of Object.entries(connections)) {
+		if (safeHostName(alias) !== alias || !conn || typeof conn.ip !== 'string'
+			|| typeof conn.user !== 'string' || !Number.isInteger(conn.port)
+			|| typeof conn.password !== 'string' || !conn.password || typeof conn.workspace !== 'string'
+			|| !Number.isFinite(conn.createdAt) || connectionProblem(conn)) {
+			throw new Error('Invalid record in connections.json. Check the file before editing connections.');
+		}
+	}
+	return Object.setPrototypeOf(connections, null);
 }
 
 function saveConnections(connections) {
 	const file = connectionsFile();
 	mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-	// Atomic replace: write a sibling temp file, then rename over the target,
-	// so a crash mid-write never leaves truncated JSON that the next load
-	// would treat as "start empty" (and the next save would then wipe).
 	const tmp = join(dirname(file), '.connections.json.tmp');
 	writeFileMode(tmp, JSON.stringify({ version: 1, connections }, null, '\t') + '\n', 0o600);
 	renameSync(tmp, file);
@@ -210,16 +214,9 @@ function connectionProblem(entry) {
 
 /** Connection metadata for the panel; the password never crosses this boundary. */
 export function connectionSummaries(connections) {
-	return Object.entries(connections ?? {})
-		.filter(([alias]) => safeHostName(alias) !== null)
-		.map(([alias, conn]) => ({
-			alias,
-			ip: String(conn?.ip ?? ''),
-			port: conn?.port ?? 22,
-			user: String(conn?.user ?? ''),
-			workspace: String(conn?.workspace ?? ''),
-			hasPassword: String(conn?.password ?? '').length > 0,
-		}));
+	return Object.entries(connections).map(([alias, { ip, port, user, workspace, password }]) => ({
+		alias, ip, port, user, workspace, hasPassword: Boolean(password),
+	}));
 }
 
 /**
@@ -227,10 +224,10 @@ export function connectionSummaries(connections) {
  * a non-interactive password handshake is not possible — an open TCP port (plus
  * the connect latency) is the honest answer the panel can give.
  */
-export async function probeConnectionTcp(ip, port, timeoutMs = 6000) {
+export async function probeConnectionTcp(ip, port = 22, timeoutMs = 6000) {
 	const started = Date.now();
 	await new Promise((resolve, reject) => {
-		const socket = tcpConnect({ host: ip, port: Number(port) || 22 });
+		const socket = tcpConnect({ host: ip, port });
 		const timer = setTimeout(() => {
 			socket.destroy();
 			reject(new Error('connect timed out'));
@@ -406,8 +403,8 @@ export function collectHostStats(alias, logger) {
  * user's ssh config; pubkey auth is off because this row has no key.
  */
 export async function collectConnectionStats(conn, logger) {
-	const password = String(conn?.password ?? '');
-	if (password.length === 0) {
+	const { password } = conn;
+	if (!password) {
 		return { ok: false, at: Date.now(), error: 'connection has no stored password' };
 	}
 	const shim = askpassShimPath();
@@ -423,8 +420,8 @@ export async function collectConnectionStats(conn, logger) {
 		'-o', 'StrictHostKeyChecking=no',
 		'-o', 'UserKnownHostsFile=/dev/null',
 		'-o', 'LogLevel=ERROR',
-		'-T', '-p', String(Number(conn.port) || 22),
-		`${String(conn.user ?? 'root')}@${String(conn.ip)}`, STATS_SCRIPT,
+		'-T', '-p', String(conn.port),
+		`${conn.user}@${conn.ip}`, STATS_SCRIPT,
 	], {
 		...process.env,
 		SSH_ASKPASS: shim,
@@ -638,7 +635,7 @@ function installPanelWeb(ctx, config) {
 					// stored value, so editing never re-enters the secret.
 					const password = typeof body.password === 'string' && body.password.length > 0
 						? body.password
-						: String(prior.password ?? '');
+						: prior.password ?? '';
 					if (password.length === 0) {
 						sendPanelJson(response, 400, { ok: false, error: { code: 'bad-connection', message: 'password is required for a new connection' } });
 						return;
@@ -844,7 +841,7 @@ function renderRoster(value) {
 	for (const conn of connections) {
 		const workspace = conn.workspace ? ` · 工作区 ${conn.workspace}` : '';
 		const when = conn.probe === undefined ? '' : `，${ageText(conn.probe.at)}`;
-		lines.push(`- **${conn.alias}** — ${conn.user || '?'}@${conn.ip || '?'}:${conn.port || 22}${workspace} · ${probeText(conn.probe)}${when}`);
+		lines.push(`- **${conn.alias}** — ${conn.user || '?'}@${conn.ip || '?'}:${conn.port}${workspace} · ${probeText(conn.probe)}${when}`);
 	}
 	if (hosts.length > 0) lines.push('', '密钥主机可直接 `ssh <别名>` 连接（ssh 配置已托管）。');
 	return lines.join('\n');
@@ -859,7 +856,7 @@ function renderSearch(value) {
 		const kind = match.kind === 'host' ? '密钥主机' : '密码连接';
 		const endpoint = match.kind === 'host'
 			? `${match.user || '?'}@${match.url || '?'}`
-			: `${match.user || '?'}@${match.ip || '?'}:${match.port || 22}`;
+			: `${match.user || '?'}@${match.ip || '?'}:${match.port}`;
 		const matched = match.matched.map((label) => FIELD_LABELS[label] ?? label).join('、');
 		lines.push(`- **${match.alias}**（${kind}）— ${endpoint} · 匹配字段：${matched}`);
 	}
@@ -1093,8 +1090,7 @@ export function reconcileKeys(hosts, logger) {
 				writeFileMode(keyFile, wantedKey, 0o600);
 				derivePublicKey(keyFile, logger);
 			} else if ((statSync(keyFile).mode & 0o777) !== 0o600) {
-				// Unchanged content but a loose pre-existing file (for example
-				// written by v1.0.0 before the mode option): tighten it anyway.
+				// Preserve private-key permissions even when the contents are unchanged.
 				chmodSync(keyFile, 0o600);
 			}
 		}

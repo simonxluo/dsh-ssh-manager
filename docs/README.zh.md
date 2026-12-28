@@ -6,7 +6,7 @@
 
 **在 DeepSeek Harness 插件配置卡片中管理 SSH 身份密钥与按主机 ssh 配置。**
 
-[![version](https://img.shields.io/badge/version-1.2.0-0071e3)](https://github.com/simonxluo/dsh-ssh-manager/releases)
+[![version](https://img.shields.io/badge/version-1.3.0-0071e3)](https://github.com/simonxluo/dsh-ssh-manager/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-34c759)](https://github.com/simonxluo/dsh-ssh-manager/blob/main/LICENSE)
 [![DeepSeek Harness](https://img.shields.io/badge/DeepSeek_Harness-%E2%89%A5_0.2.1--rc.1-8957e5)](https://github.com/simonxluo/dsh-ssh-manager)
 [![platform](https://img.shields.io/badge/platform-macOS_%7C_Linux-8E8E93)](https://github.com/simonxluo/dsh-ssh-manager)

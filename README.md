@@ -6,7 +6,7 @@
 
 **Manage SSH identity keys and per-host ssh config from the DeepSeek Harness plugin card.**
 
-[![version](https://img.shields.io/badge/version-1.2.0-0071e3)](https://github.com/simonxluo/dsh-ssh-manager/releases)
+[![version](https://img.shields.io/badge/version-1.3.0-0071e3)](https://github.com/simonxluo/dsh-ssh-manager/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-34c759)](https://github.com/simonxluo/dsh-ssh-manager/blob/main/LICENSE)
 [![DeepSeek Harness](https://img.shields.io/badge/DeepSeek_Harness-%E2%89%A5_0.2.1--rc.1-8957e5)](https://github.com/simonxluo/dsh-ssh-manager)
 [![platform](https://img.shields.io/badge/platform-macOS_%7C_Linux-8E8E93)](https://github.com/simonxluo/dsh-ssh-manager)
@@ -45,7 +45,11 @@ Manage SSH identity keys and per-host ssh config from the DSH plugin card — fi
 - `autoInclude`: inserts one idempotent `Include` line before the first `Host` block of `~/.ssh/config` so plain `ssh`/`git` resolves managed hosts
 - Self-healing: idempotent reconcile, orphan cleanup on host removal, invalid entries skipped with warnings
 
+**Upgrading to 1.3.0** · Password connections use a version 1 `connections.json` with a map of complete entries. Back up the file first. A malformed file or unsupported version now stops reads and edits. A missing file still starts an empty roster.
+
 ## Install
+
+Add the [project index](https://raw.githubusercontent.com/simonxluo/dsh-ssh-manager/main/market/index.json) in DSH plugin discovery and select **dsh-ssh-manager**.
 
 ```bash
 dsh plugin --profile desktop add simonxluo/dsh-ssh-manager

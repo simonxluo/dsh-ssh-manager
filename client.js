@@ -521,7 +521,34 @@ const STYLE_CSS = `
 .dshm-s-empty .dshm-ico{opacity:.45}
 .dshm-s-error{font-size:11.5px;padding:8px 11px;border-radius:9px}
 .dshm-s-chip{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (prefers-reduced-motion:reduce){.dshm-root *{animation:none!important;transition:none!important}}
+.dshm-root{container-type:inline-size;min-width:0;overflow-wrap:anywhere}
+.dshm-sec-head,.dshm-side,.dshm-toolbar,.dshm-s-head{flex-wrap:wrap}
+.dshm-detail>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.dshm-detail .dshm-sep{flex:none}
+.dshm-error,.dshm-sheet{overflow-wrap:anywhere}
+.dshm-sheet,.dshm-input{box-sizing:border-box;min-width:0}
+@container (max-width:540px){
+ .dshm-row{display:grid;grid-template-columns:9px minmax(0,1fr);gap:9px 10px;padding:12px}
+ .dshm-side{grid-column:1/-1;gap:6px}
+ .dshm-status{margin-inline-end:auto;font-size:12px;white-space:normal}
+ .dshm-detail{flex-wrap:wrap;white-space:normal;line-height:1.5;gap:3px 6px}
+ .dshm-detail>span{overflow-wrap:anywhere}
+ .dshm-stats{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+ .dshm-stat{padding:10px}
+ .dshm-stat-label{white-space:normal}
+ .dshm-root .dshm-btn{min-height:36px}
+ .dshm-root .dshm-btn--icon{min-width:36px}
+ .dshm-side .dshm-btn--danger{order:1;margin-inline-start:5px}
+ .dshm-row + .dshm-row::before{left:12px}
+}
+@media(max-width:480px){
+ .dshm-field-grid{grid-template-columns:minmax(0,1fr)}
+ .dshm-input{font-size:16px}
+ .dshm-scrim{padding:12px}
+ .dshm-sheet{max-height:90dvh}
+ .dshm-s-root .dshm-btn--icon{min-width:36px;min-height:36px}
+}
+@media (prefers-reduced-motion:reduce){.dshm-root *,.dshm-s-root *{animation:none!important;transition:none!important}}
 `;
 
 /** SF-Symbols 风格的极简线性图标（currentColor 描边，视为 artwork）。 */
@@ -746,7 +773,7 @@ function InfoSheet(props) {
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
 	const alive = useRef(true);
-	useEffect(() => () => { alive.current = false; }, []);
+	useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 	const run = useCallback(async () => {
 		setBusy(true);
 		setError("");
@@ -840,7 +867,7 @@ function SideInfo(props) {
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
 	const alive = useRef(true);
-	useEffect(() => () => { alive.current = false; }, []);
+	useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 	const run = useCallback(async () => {
 		setBusy(true);
 		setError("");
@@ -886,78 +913,128 @@ function SideInfo(props) {
 				(d.os ? d.os + " · " : "") + fmtUptime(d.uptimeS) + " · " + t("info.collected") + " " + new Date(d.at).toLocaleTimeString())));
 }
 
+// The three surfaces in a browser tab share one schedule and one snapshot.
+// Pending indicators are separate from the last confirmed result. A failed
+// probe must not strand a row in the probing state or erase the old latency.
+const rosterListeners = new Set();
+let roster, scanTimer;
+function newRoster() {
+	return { hosts: null, connections: [], probed: {}, pending: new Map(), read: null, error: "" };
+}
+function notifyRoster() {
+	for (const notify of rosterListeners) notify();
+}
+function loadRoster(force = false) {
+	if (force) roster = newRoster(); // detach reads/probes issued before a write
+	const current = roster;
+	if (!current) return Promise.resolve();
+	if (current.read) return current.read;
+	const before = current.probed;
+	current.read = api(undefined).then(value => {
+		current.hosts = value.hosts;
+		current.connections = value.connections || [];
+		const fresh = { ...value.probed };
+		// A slow metadata GET can finish after a newer probe.
+		for (const [key, value] of Object.entries(current.probed)) {
+			if (before[key] !== value) fresh[key] = value;
+		}
+		current.probed = fresh;
+		current.error = "";
+	}).catch(err => {
+		current.error = t("error.load") + String(err.message || err);
+	}).finally(() => {
+		current.read = null;
+		if (current === roster) notifyRoster();
+	});
+	return current.read;
+}
+function scan(target) {
+	const current = roster;
+	if (!current) return;
+	const pending = current.pending;
+	if (pending.has(null)) return pending.get(null);
+	if (pending.has(target)) return pending.get(target);
+	// When starting a full scan, wait for single-row requests instead of
+	// overwriting their results out of order.
+	const earlier = target === null ? [...pending.values()] : [];
+	const task = Promise.all(earlier).then(async () => {
+		if (current !== roster) return;
+		const { results } = await api("probe", target === null ? undefined : { target });
+		current.probed = { ...current.probed, ...results };
+		current.error = "";
+	}).catch(err => {
+		current.error = t("error.probe") + String(err.message || err);
+	}).finally(() => {
+		pending.delete(target);
+		if (current === roster) notifyRoster();
+	});
+	pending.set(target, task);
+	notifyRoster();
+	return task;
+}
+function scheduleScan() {
+	clearTimeout(scanTimer);
+	if (!roster || document.hidden) return;
+	scanTimer = setTimeout(async () => {
+		const current = roster;
+		if (!current || document.hidden) return;
+		if (current.hosts?.length || current.connections.length) await scan(null);
+		if (roster === current) scheduleScan();
+	}, RESCAN_MS);
+}
+function useRoster() {
+	const [, redraw] = useState(0);
+	const [writeError, setError] = useState("");
+	const alive = useRef(true);
+	useEffect(() => {
+		alive.current = true;
+		const notify = () => redraw(n => n + 1);
+		rosterListeners.add(notify);
+		relocalizeHooks.add(notify);
+		if (!roster) {
+			roster = newRoster();
+			document.addEventListener("visibilitychange", scheduleScan);
+			scheduleScan();
+			loadRoster();
+		}
+		notify();
+		return () => {
+			alive.current = false;
+			relocalizeHooks.delete(notify);
+			rosterListeners.delete(notify);
+			if (rosterListeners.size === 0) {
+				document.removeEventListener("visibilitychange", scheduleScan);
+				clearTimeout(scanTimer);
+				roster = null;
+			}
+		};
+	}, []);
+	const current = roster || newRoster();
+	const probing = current.pending.has(null);
+	function statusOf(key) {
+		if (probing || current.pending.has(key)) return { kind: "probing" };
+		const status = current.probed[key];
+		if (!status) return { kind: "unknown" };
+		return status.ok === true ? { kind: "ok", latencyMs: status.latencyMs }
+			: { kind: "fail", error: String(status.error || "") };
+	}
+	return { hosts: current.hosts, connections: current.connections, probing, statusOf, alive, setError,
+		error: writeError || current.error, load: (force = false) => {
+			setError("");
+			const read = loadRoster(force);
+			if (force) scheduleScan();
+			return read;
+		}, probeAll: () => scan(null), probeOne: scan };
+}
+
 /**
  * 右侧栏标签页 body：紧凑主机列表（状态点 + 延迟），行点击展开行内机器
  * 信息；头部为可达数 + 刷新 + 全部探测。数据与主面板同源（面板 GET +
  * probe/stats POST），挂载加载一次，此后每 RESCAN_MS 自动探测。
  */
 function SshSideTab(props) {
-	const [, setLangTick] = useState(0);
-	const [hosts, setHosts] = useState(null);
-	const [connections, setConnections] = useState([]);
-	const [probed, setProbed] = useState({});
-	const [probing, setProbing] = useState(false);
-	const [error, setError] = useState("");
+	const { hosts, connections, probing, error, load, probeAll, statusOf } = useRoster();
 	const [open, setOpen] = useState(null);
-	const alive = useRef(true);
-	const probeRef = useRef(null);
-	useEffect(() => () => { alive.current = false; }, []);
-	useEffect(() => {
-		const redraw = () => setLangTick((v) => v + 1);
-		relocalizeHooks.add(redraw);
-		return () => { relocalizeHooks.delete(redraw); };
-	}, []);
-
-	const load = useCallback(async () => {
-		try {
-			const value = await api(undefined);
-			if (!alive.current) return;
-			setHosts(value.hosts);
-			setConnections(value.connections || []);
-			setProbed(value.probed || {});
-			setError("");
-		} catch (err) {
-			if (alive.current) setError(t("error.load") + String(err && err.message ? err.message : err));
-		}
-	}, []);
-
-	const probeAll = useCallback(async () => {
-		setProbing(true);
-		setProbed((prev) => {
-			const next = Object.assign({}, prev);
-			if (hosts) for (const item of hosts) next[item.alias] = "probing";
-			for (const item of connections) next["conn:" + item.alias] = "probing";
-			return next;
-		});
-		try {
-			const value = await api("probe");
-			if (!alive.current) return;
-			setProbed((prev) => Object.assign({}, prev, value.results));
-		} catch (err) {
-			if (alive.current) setError(t("error.probe") + String(err && err.message ? err.message : err));
-		} finally {
-			if (alive.current) setProbing(false);
-		}
-	}, [hosts, connections]);
-
-	useEffect(() => { probeRef.current = probeAll; }, [probeAll]);
-	useEffect(() => {
-		(async () => { await load(); })();
-		const timer = setInterval(() => { if (probeRef.current) probeRef.current(); }, RESCAN_MS);
-		return () => clearInterval(timer);
-	}, []);
-
-	const statusOf = (key) => {
-		const status = probed[key];
-		if (status === "probing") return { kind: "probing" };
-		if (status && typeof status === "object") {
-			return status.ok === true
-				? { kind: "ok", latencyMs: status.latencyMs }
-				: { kind: "fail", error: String(status.error || "") };
-		}
-		return { kind: "unknown" };
-	};
-
 	const hostList = hosts || [];
 	const hostItems = hostList.map((item) => ({
 		key: item.alias, alias: item.alias, target: item.alias,
@@ -999,7 +1076,6 @@ function SshSideTab(props) {
 	};
 
 	return h("div", { className: "dshm-s-root" },
-		h("style", null, STYLE_CSS),
 		h("div", { className: "dshm-s-head" },
 			h("span", { className: "dshm-s-title" }, t("side.guide.title")),
 			total > 0 ? h("span", { className: "dshm-s-badge" }, okTotal + "/" + total + " " + t("stat.reachable")) : null,
@@ -1033,74 +1109,10 @@ function SshSideTab(props) {
 }
 
 function SshManagerSection(props, ctx) {
-	const [, setLangTick] = useState(0);
-	const [hosts, setHosts] = useState(null);
-	const [connections, setConnections] = useState([]);
-	const [probed, setProbed] = useState({});
-	const [probing, setProbing] = useState(false);
-	const [error, setError] = useState("");
+	const { hosts, connections, probing, error, load, probeAll, probeOne, statusOf, alive, setError } = useRoster();
 	const [form, setForm] = useState(null);
 	const [confirmAlias, setConfirmAlias] = useState(null);
 	const [infoTarget, setInfoTarget] = useState(null);
-	const alive = useRef(true);
-	const probeRef = useRef(null);
-	useEffect(() => () => { alive.current = false; }, []);
-	useEffect(() => {
-		const redraw = () => setLangTick((v) => v + 1);
-		relocalizeHooks.add(redraw);
-		return () => { relocalizeHooks.delete(redraw); };
-	}, []);
-
-	const load = useCallback(async () => {
-		try {
-			const value = await api(undefined);
-			if (!alive.current) return;
-			setHosts(value.hosts);
-			setConnections(value.connections || []);
-			setProbed(value.probed || {});
-			setError("");
-		} catch (err) {
-			if (alive.current) setError(t("error.load") + String(err && err.message ? err.message : err));
-		}
-	}, []);
-
-	const probeAll = useCallback(async () => {
-		setProbing(true);
-		setProbed((prev) => {
-			const next = Object.assign({}, prev);
-			if (hosts) for (const item of hosts) next[item.alias] = "probing";
-			for (const item of connections) next["conn:" + item.alias] = "probing";
-			return next;
-		});
-		try {
-			const value = await api("probe");
-			if (!alive.current) return;
-			setProbed((prev) => Object.assign({}, prev, value.results));
-		} catch (err) {
-			if (alive.current) setError(t("error.probe") + String(err && err.message ? err.message : err));
-		} finally {
-			if (alive.current) setProbing(false);
-		}
-	}, [hosts, connections]);
-
-	useEffect(() => { probeRef.current = probeAll; }, [probeAll]);
-	useEffect(() => {
-		(async () => { await load(); })();
-		const timer = setInterval(() => { if (probeRef.current) probeRef.current(); }, RESCAN_MS);
-		return () => clearInterval(timer);
-	}, []);
-
-	const probeOne = useCallback(async (target) => {
-		setProbed((prev) => Object.assign({}, prev, { [target]: "probing" }));
-		try {
-			const value = await api("probe", { target });
-			if (!alive.current) return;
-			setProbed((prev) => Object.assign({}, prev, value.results));
-		} catch (err) {
-			if (alive.current) setError(t("error.probe") + String(err && err.message ? err.message : err));
-		}
-	}, []);
-
 	const saveForm = useCallback(async () => {
 		if (!form) return;
 		try {
@@ -1112,35 +1124,24 @@ function SshManagerSection(props, ctx) {
 			const value = await api("conn-save", payload);
 			if (!alive.current) return;
 			setForm(null);
-			await load();
+			await load(true);
 			if (value && value.connection) await probeOne("conn:" + value.connection.alias);
 		} catch (err) {
 			// 保持 sheet 打开让用户改数据；错误同时上浮到页面级横幅。
 			if (alive.current) setError(t("error.probe") + String(err && err.message ? err.message : err));
 		}
-	}, [form]);
+	}, [form, load, probeOne]);
 
 	const deleteConnection = useCallback(async (alias) => {
 		try {
 			await api("conn-delete", { alias });
 			if (!alive.current) return;
 			setConfirmAlias(null);
-			await load();
+			await load(true);
 		} catch (err) {
 			if (alive.current) setError(t("error.probe") + String(err && err.message ? err.message : err));
 		}
-	}, []);
-
-	const statusOf = (key) => {
-		const status = probed[key];
-		if (status === "probing") return { kind: "probing" };
-		if (status && typeof status === "object") {
-			return status.ok === true
-				? { kind: "ok", latencyMs: status.latencyMs }
-				: { kind: "fail", error: String(status.error || "") };
-		}
-		return { kind: "unknown" };
-	};
+	}, [load]);
 
 	const hostList = hosts || [];
 	const okOf = (list, prefix) => list.reduce((n, item) => (statusOf((prefix || "") + item.alias).kind === "ok" ? n + 1 : n), 0);
@@ -1219,7 +1220,7 @@ function SshManagerSection(props, ctx) {
 				}, h(Ico, { name: "info", size: 13 }))));
 	};
 
-	const formField = (key, labelKey, placeholder, extra) => h("div", { className: "dshm-field" },
+	const formField = (key, labelKey, placeholder, extra) => h("label", { className: "dshm-field" },
 		h("span", { className: "dshm-field-label" }, t(labelKey)),
 		h("input", Object.assign({
 			className: "dshm-input" + (key === "ip" || key === "port" ? " dshm-mono" : ""),
@@ -1229,7 +1230,6 @@ function SshManagerSection(props, ctx) {
 		}, extra || {})));
 
 	return h("div", { className: "dshm-root" },
-		h("style", null, STYLE_CSS),
 		h("div", { className: "dshm-head" },
 			h("div", null,
 				h("div", { className: "dshm-title" }, t("title")),
@@ -1344,7 +1344,7 @@ function SshPanel() {
 		style: {
 			flex: 1, minHeight: 0, overflowY: "auto", boxSizing: "border-box",
 			width: "100%", maxWidth: "880px", margin: "0 auto",
-			padding: "20px 24px 30px",
+			padding: "20px clamp(12px, 4vw, 24px) 30px",
 		},
 	}, h(SshManagerSection, {}));
 }
@@ -1353,6 +1353,12 @@ function SshPanel() {
 const PANEL_ID = "ssh-manager";
 
 function apply(ctx) {
+	ctx.effect(() => {
+		const style = document.createElement("style");
+		style.textContent = STYLE_CSS;
+		document.head.appendChild(style);
+		return () => style.remove();
+	});
 	// Keep UI_LANG in step with the harness language for the plugin's whole
 	// lifetime; sections re-render themselves through the relocalize hooks.
 	ctx.effect(() => subscribeLocale(ctx));

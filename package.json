@@ -1,6 +1,6 @@
 {
   "name": "dsh-ssh-manager",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Manage SSH identity keys and per-host ssh config from the plugin configuration card; materializes them under the DSH home so git-over-ssh works. Ships read-only ssh_list / ssh_search agent tools. Native DeepSeek Harness 0.2.x rewrite.",
   "type": "module",
   "license": "MIT",
@@ -37,6 +37,9 @@
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
     "dsh": ">=0.2.1-rc.1"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.18.2"
