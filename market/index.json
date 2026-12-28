@@ -1,0 +1,44 @@
+{
+  "format": 1,
+  "title": {
+    "en": "SSH Manager",
+    "zh": "SSH 管理 · 项目索引"
+  },
+  "plugins": [
+    {
+      "name": "dsh-ssh-manager",
+      "author": "simonxluo",
+      "homepage": "https://github.com/simonxluo/dsh-ssh-manager",
+      "repository": {
+        "url": "https://github.com/simonxluo/dsh-ssh-manager"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJTU0ggTWFuYWdlciI+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iIzBmMTcyYSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMxZTNhNWYiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgogIDxyZWN0IHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgcng9IjE0IiBmaWxsPSJ1cmwoI2JnKSIvPgogIDxnIHN0cm9rZT0iIzM0ZDM5OSIgc3Ryb2tlLXdpZHRoPSI1IiBmaWxsPSJub25lIiBzdHJva2UtbGluZWNhcD0icm91bmQiPgogICAgPGNpcmNsZSBjeD0iMjMiIGN5PSIyMyIgcj0iOC41Ii8+CiAgICA8cGF0aCBkPSJNMjkgMjkgTDQ3IDQ3Ii8+CiAgICA8cGF0aCBkPSJNNDAuNSA0MC41IEw0NS41IDM1LjUiLz4KICAgIDxwYXRoIGQ9Ik00Ni41IDQ2LjUgTDUxLjUgNDEuNSIvPgogIDwvZz4KPC9zdmc+Cg==",
+      "title": {
+        "en": "SSH Manager",
+        "es": "Gestor SSH",
+        "ja": "SSH マネージャー",
+        "zh": "SSH 管理"
+      },
+      "description": {
+        "en": "Manage SSH identity keys and per-host ssh config from the plugin configuration card; materializes them under the DSH home so git-over-ssh works.",
+        "es": "Gestiona claves de identidad SSH y la configuración ssh por host desde la tarjeta de configuración del plugin; las materializa bajo el directorio home de DSH ($DSH_HOME/.ssh) para que el git-over-ssh del agente funcione directamente.",
+        "ja": "プラグイン設定カードで SSH 鍵とホスト別 ssh 設定を管理し、DSH ホーム（$DSH_HOME/.ssh）配下に展開します。agent の git-over-ssh がそのまま使えるようになります。",
+        "zh": "在插件配置卡片中管理 SSH 身份密钥与按主机 ssh 配置，落盘到 DSH 主目录（$DSH_HOME/.ssh），让 agent 的 git-over-ssh 直接可用。"
+      },
+      "versions": [
+        {
+          "version": "1.3.0",
+          "publishTimestamp": 1798448151,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/simonxluo/dsh-ssh-manager",
+            "commit": "f64bc71c89104352203dab4645dbdf0ede2be3a6"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.1"
+          }
+        }
+      ]
+    }
+  ]
+}
